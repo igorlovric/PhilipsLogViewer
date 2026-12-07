@@ -33,6 +33,9 @@ pub struct TimelineInput<'a> {
     pub view: &'a [u32],
     pub view_gen: u64,
     pub visible: Option<(i64, i64)>,
+    /// table sorted by something else than time / index: name of that column
+    /// (the visible rows then do not form one time span, so no frame is drawn)
+    pub sorted_by: Option<&'a str>,
     pub focus_ts: Option<i64>,
     pub range: Option<(i64, i64)>,
     pub pattern_marks: &'a [(i64, i64, Color32)],
@@ -289,8 +292,16 @@ impl TimelineState {
             }
         }
 
-        // visible rows window
-        if let Some((a, b)) = inp.visible {
+        // visible rows window – only when the table is in time order
+        if let Some(col) = inp.sorted_by {
+            let text = format!("Table sorted by {col}, not by time or index – the visible rows are not marked");
+            let galley = painter.layout_no_wrap(text, FontId::proportional(12.0), pal.text);
+            let pos = Pos2::new(main.center().x - galley.size().x / 2.0, main.top() + 3.0);
+            let bg = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(8.0, 2.0));
+            painter.rect_filled(bg, 4.0, Color32::from_rgba_unmultiplied(255, 248, 225, 235));
+            painter.rect_stroke(bg, 4.0, Stroke::new(1.0_f32, pal.sev_warn), StrokeKind::Inside);
+            painter.galley(pos, galley, pal.text);
+        } else if let Some((a, b)) = inp.visible {
             let x0 = to_x(a, t0, t1).clamp(rect.left(), rect.right());
             let x1 = to_x(b, t0, t1).clamp(rect.left(), rect.right()).max(x0 + 2.0);
             let r = Rect::from_min_max(Pos2::new(x0, main.top()), Pos2::new(x1, main.bottom()));

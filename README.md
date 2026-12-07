@@ -55,7 +55,7 @@ puts the new one in its place and starts it with the same log (the `.old` file i
   Categories at the top (Information/Warning/Error/Fatal): click = show/hide, right-click = only this one.
   Right-click a row → "Filter by value".
 - **Search** (Ctrl+F): searches description, Event ID, Additional Info, unit, process. Enter/F3 next, Shift+F3 previous, "matches only" filters the table.
-- **Timeline**: system mode band (green Normal, blue Startup, gray Shutdown, orange WarmRestart, purple FieldService), event density, warning/error/fatal markers and recognized patterns, frame showing the rows currently visible.
+- **Timeline**: system mode band (green Normal, blue Startup, gray Shutdown, orange WarmRestart, purple FieldService), event density, warning/error/fatal markers and recognized patterns, frame showing the rows currently visible (only when the table is sorted by time or index; otherwise the timeline says how it is sorted).
   Click = jump to that time (or to the error under the cursor) · drag = time range filter · drag inside the selected range = move it left/right · drag its edge = make it wider/narrower · wheel = zoom · right-drag = pan · double-click = whole log.
 - **Details panel**: dock it left, bottom or right (◀ ▼ ▶), or put it in a separate window (🗖) that can be moved anywhere, also outside the main window. It keeps the size you drag it to.
   **Formatted / Raw**: *Formatted* shows `\n` as real line breaks, `{key = value}` / `[key=value]` groups and `a: b; c: d` lists as tables, `*values*` highlighted, and analyzes .NET and Java stack traces (root cause, where it was thrown, first application frame, exception chain, a short explanation of known errors). *Raw* shows the text exactly as in the log.
