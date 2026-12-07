@@ -1,5 +1,9 @@
 # Changelog – Philips Log Viewer
 
+## 1.10.3 – 2026-12-07
+
+- Patterns → Show: when the rows of an occurrence are hidden by filters, the program asks whether to remove the filters (and lists them); after Yes it scrolls to the rows and selects them
+
 ## 1.10.2 – 2026-12-07
 
 - Timeline: the frame of the visible rows is shown only when the table is sorted by time or index; with any other sorting it is hidden and the timeline says “Table sorted by …, not by time or index”
