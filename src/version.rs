@@ -12,6 +12,13 @@ pub struct Release {
 /// Newest first. Add an entry here (and bump the version in Cargo.toml) for every release.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "1.10.3",
+        date: "2026-12-07",
+        changes: &[
+            "Patterns → Show: when the rows of an occurrence are hidden by filters, the program asks whether to remove the filters (and lists them); after Yes it scrolls to the rows and selects them",
+        ],
+    },
+    Release {
         version: "1.10.2",
         date: "2026-12-07",
         changes: &[

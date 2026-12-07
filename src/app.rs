@@ -253,6 +253,8 @@ pub struct App {
     anchor: Option<usize>,
     bookmarks: HashSet<u32>,
     scroll_to: Option<usize>,
+    /// pattern occurrence whose rows are hidden by filters: asking whether to remove the filters
+    show_hidden: Option<Vec<u32>>,
     visible_rows: Option<(usize, usize)>,
     timeline: TimelineState,
     // patterns
@@ -344,6 +346,7 @@ impl App {
             anchor: None,
             bookmarks: HashSet::new(),
             scroll_to: None,
+            show_hidden: None,
             visible_rows: None,
             timeline: TimelineState::default(),
             patterns,
@@ -811,6 +814,75 @@ impl App {
         self.dirty = true;
     }
 
+    /// the active filters, in words (for the "remove filters?" question)
+    fn active_filters(&self) -> Vec<String> {
+        let mut v = Vec::new();
+        if let Some((a, b)) = self.time_range {
+            v.push(format!("time range {} → {}", fmt_ts_short(a), fmt_ts_short(b)));
+        }
+        let off: Vec<&str> = [Severity::Info, Severity::Warning, Severity::Error, Severity::Fatal, Severity::Other]
+            .iter()
+            .filter(|s| !self.sev_on[**s as usize])
+            .map(|s| s.label())
+            .collect();
+        if !off.is_empty() {
+            v.push(format!("hidden categories: {}", off.join(", ")));
+        }
+        let cols: Vec<&str> = Col::ALL
+            .iter()
+            .filter(|c| self.text_filters.get(c).is_some_and(|s| !s.trim().is_empty()) || self.value_filters.get(c).is_some_and(|s| !s.is_empty()))
+            .map(|c| c.title())
+            .collect();
+        if !cols.is_empty() {
+            v.push(format!("column filters: {}", cols.join(", ")));
+        }
+        if self.bookmarks_only {
+            v.push("bookmarked rows only".into());
+        }
+        if self.search_only && !self.search.trim().is_empty() {
+            v.push("search matches only".into());
+        }
+        v
+    }
+
+    /// "the rows are hidden by filters – remove them and scroll there?"
+    fn show_hidden_dialog(&mut self, ctx: &egui::Context) {
+        let Some(events) = self.show_hidden.clone() else { return };
+        let pal = self.pal;
+        let filters = self.active_filters();
+        let mut answer = None;
+        egui::Modal::new(Id::new("show_hidden")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Rows hidden by filters");
+            ui.add_space(4.0);
+            ui.label("The rows of this pattern are not in the table because of the active filters. To scroll to them and select them, these filters will be removed:");
+            ui.add_space(4.0);
+            for f in &filters {
+                ui.label(RichText::new(format!("•  {f}")).strong());
+            }
+            ui.add_space(6.0);
+            ui.label("Remove the filters and show the pattern in the table?");
+            ui.label(RichText::new("No = the pattern stays shown in the details only.").small().color(pal.text_weak));
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.add(egui::Button::new(RichText::new("Yes, remove filters").strong().color(Color32::WHITE)).fill(pal.accent)).clicked() {
+                    answer = Some(true);
+                }
+                if ui.button("No").clicked() {
+                    answer = Some(false);
+                }
+            });
+        });
+        if let Some(yes) = answer {
+            self.show_hidden = None;
+            if yes {
+                self.clear_filters();
+                self.rebuild();
+                self.select_occurrence(ctx, &events);
+            }
+        }
+    }
+
     fn any_filter(&self) -> bool {
         self.sev_on.iter().any(|x| !x)
             || self.text_filters.values().any(|s| !s.trim().is_empty())
@@ -960,15 +1032,18 @@ impl App {
         self.editor = Some(PatternEditor { p, is_new: true, error: None });
     }
 
-    fn select_occurrence(&mut self, ctx: &egui::Context, events: &[u32]) {
+    fn select_occurrence(&mut self, _ctx: &egui::Context, events: &[u32]) {
         self.selected = events.iter().copied().collect();
         let mut rows: Vec<usize> = events.iter().filter_map(|&e| {
             let p = self.view_pos[e as usize];
             (p != u32::MAX).then_some(p as usize)
         }).collect();
         rows.sort();
-        if rows.len() < events.len() {
-            self.toast(ctx, format!("{} of {} rows are hidden by filters", events.len() - rows.len(), events.len()));
+        if rows.len() < events.len() && self.any_filter() {
+            // ask before removing the filters that hide the rows
+            self.show_hidden = Some(events.to_vec());
+            self.focus = events.first().copied();
+            return;
         }
         if let Some(&r) = rows.first() {
             self.focus = Some(self.view[r]);
@@ -982,7 +1057,7 @@ impl App {
     // ------------------------------------------------------------ input
 
     fn handle_keys(&mut self, ctx: &egui::Context) {
-        if self.log.is_none() || self.editor.is_some() || self.code_edit.is_some() || self.merge.is_some() || !self.cfg.author_asked {
+        if self.log.is_none() || self.editor.is_some() || self.code_edit.is_some() || self.merge.is_some() || !self.cfg.author_asked || self.show_hidden.is_some() {
             return;
         }
         let typing = ctx.wants_keyboard_input();
@@ -2628,6 +2703,7 @@ impl eframe::App for App {
         self.poll_share(ctx);
         self.share_windows(ctx);
         self.file_info_window(ctx);
+        self.show_hidden_dialog(ctx);
         if let Some(w) = self.cfg_warning.clone() {
             let pal = self.pal;
             let mut close = false;
