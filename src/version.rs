@@ -12,6 +12,14 @@ pub struct Release {
 /// Newest first. Add an entry here (and bump the version in Cargo.toml) for every release.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "1.10.4",
+        date: "2026-12-07",
+        changes: &[
+            "Narrow window: the top bars no longer overlap – things are shortened one by one as the width runs out: file name and device move to the window title bar, “Matches only”, “Add pattern” and “Patterns” become icons, “Philips Log Viewer” becomes “PLV”; the search field keeps a usable width",
+            "Second bar on a narrow window: “showing” disappears (numbers stay), “Clear filters” becomes ×, “Bookmarked” and “List & notes” become icons, the categories show one letter, and last the time range shows times only; the full texts are in the tooltips",
+        ],
+    },
+    Release {
         version: "1.10.3",
         date: "2026-12-07",
         changes: &[

@@ -1,5 +1,10 @@
 # Changelog – Philips Log Viewer
 
+## 1.10.4 – 2026-12-07
+
+- Narrow window: the top bars no longer overlap – things are shortened one by one as the width runs out: file name and device move to the window title bar, “Matches only”, “Add pattern” and “Patterns” become icons, “Philips Log Viewer” becomes “PLV”; the search field keeps a usable width
+- Second bar on a narrow window: “showing” disappears (numbers stay), “Clear filters” becomes ×, “Bookmarked” and “List & notes” become icons, the categories show one letter, and last the time range shows times only; the full texts are in the tooltips
+
 ## 1.10.3 – 2026-12-07
 
 - Patterns → Show: when the rows of an occurrence are hidden by filters, the program asks whether to remove the filters (and lists them); after Yes it scrolls to the rows and selects them
