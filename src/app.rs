@@ -255,6 +255,8 @@ pub struct App {
     scroll_to: Option<usize>,
     /// pattern occurrence whose rows are hidden by filters: asking whether to remove the filters
     show_hidden: Option<Vec<u32>>,
+    /// current window title (set only when it changes)
+    window_title: String,
     visible_rows: Option<(usize, usize)>,
     timeline: TimelineState,
     // patterns
@@ -347,6 +349,7 @@ impl App {
             bookmarks: HashSet::new(),
             scroll_to: None,
             show_hidden: None,
+            window_title: format!("Philips Log Viewer {}", crate::version::VERSION),
             visible_rows: None,
             timeline: TimelineState::default(),
             patterns,
@@ -1146,64 +1149,151 @@ impl App {
 
     // ------------------------------------------------------------ UI parts
 
+    /// file name line and device line shown next to the program name
+    fn file_lines(&self) -> Option<(String, String)> {
+        let log = self.log.as_ref()?;
+        let first = if log.entry.is_some() {
+            let zipname = log.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            format!("{zipname}  ›  {}", log.file_name)
+        } else {
+            log.file_name.clone()
+        };
+        let i = &log.info;
+        let product = format!("{} {}", i.family, if i.model != i.family { i.model.as_str() } else { "" }).trim().to_owned();
+        let mut parts: Vec<String> = vec![];
+        if !product.is_empty() {
+            parts.push(product);
+        }
+        if !i.version.is_empty() {
+            parts.push(format!("v{}", i.version));
+        }
+        if !i.serial.is_empty() {
+            parts.push(format!("SN {}", i.serial));
+        }
+        if !i.modality.is_empty() && !i.family.contains(&i.modality) {
+            parts.push(i.modality.clone());
+        }
+        let mut sub = parts.join(" · ");
+        let place: Vec<&str> = [i.hospital.as_str(), i.room.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+        if !place.is_empty() {
+            if !sub.is_empty() {
+                sub.push_str(" · ");
+            }
+            sub.push_str(&place.join(", "));
+        }
+        Some((first, sub))
+    }
+
+    /// the window title; carries the file and device when the top bar has no room for them
+    fn set_window_title(&mut self, ctx: &egui::Context, with_file: bool) {
+        let mut t = format!("Philips Log Viewer {}", crate::version::VERSION);
+        if with_file {
+            if let Some((f, sub)) = self.file_lines() {
+                t = format!("{f}  —  {}{}", if sub.is_empty() { String::new() } else { format!("{sub}  —  ") }, t);
+            }
+        }
+        if self.window_title != t {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(t.clone()));
+            self.window_title = t;
+        }
+    }
+
     fn top_bar(&mut self, ctx: &egui::Context) {
         let pal = self.pal;
         egui::TopBottomPanel::top("top")
             .frame(egui::Frame::new().fill(pal.panel).inner_margin(egui::Margin::symmetric(10, 8)).stroke(Stroke::new(1.0_f32, pal.border)))
             .show(ctx, |ui| {
+                // ---- how much fits: things are shortened one by one, in this order:
+                // 1 file name + device go to the window title, 2 "Matches only" → icon,
+                // 3 "Add pattern" → icon, 4 "Patterns" → icon, 5 "Philips Log Viewer" → "PLV"
+                let gap = ui.spacing().item_spacing.x;
+                let pad = ui.spacing().button_padding.x * 2.0;
+                let body = egui::TextStyle::Body.resolve(ui.style());
+                let small = egui::TextStyle::Small.resolve(ui.style());
+                let w = |t: &str, f: &egui::FontId| ui.fonts(|fo| fo.layout_no_wrap(t.to_owned(), f.clone(), Color32::BLACK).size().x);
+                let occ = self.total_occurrences();
+                let recognized = self.results.len();
+                let patterns_full = if occ > 0 { format!("🎯  Patterns  ·  {} recognized ({}×)", recognized, occ) } else { format!("🎯  Patterns ({})", self.patterns.len()) };
+                let file = self.file_lines();
+                let entry = self.log.as_ref().is_some_and(|l| l.entry.is_some());
+                let has_log = self.log.is_some();
+                let hits_text = if has_log && !self.search.trim().is_empty() {
+                    if self.search_hits.is_empty() {
+                        Some(RichText::new("0 matches").color(pal.sev_err))
+                    } else {
+                        let cur = self.focus_view_row().and_then(|c| self.search_hits.binary_search(&(c as u32)).ok()).map(|i| format!("{}/", i + 1)).unwrap_or_default();
+                        Some(RichText::new(format!("{}{}", cur, fmt_num(self.search_hits.len()))).color(pal.text_weak))
+                    }
+                } else {
+                    None
+                };
+                let badge = self.upd.available.as_ref().map(|r| format!("⏶  Update {}", r.version));
+                let title_font = egui::FontId::proportional(15.0);
+                let need = |lvl: u8, search_w: f32| -> f32 {
+                    let mut t = 34.0 + gap + 4.0; // menu
+                    if self.logo.is_some() {
+                        t += 28.0 + gap;
+                    }
+                    t += w(if lvl >= 5 { "PLV" } else { "Philips Log Viewer" }, &title_font) + gap;
+                    t += w(&format!("v{}", crate::version::VERSION), &small) + gap + 8.0;
+                    if lvl < 1 {
+                        if let Some((a, b)) = &file {
+                            t += 12.0 + w(a, &body).max(w(b, &small)) + gap;
+                        }
+                    }
+                    if entry {
+                        t += w("↩ Main log", &body) + pad + gap;
+                    }
+                    if let Some(b) = &badge {
+                        t += w(b, &body) + pad + gap;
+                    }
+                    t += if lvl >= 4 { w("🎯", &body) } else { w(&patterns_full, &body) } + pad + gap;
+                    t += if lvl >= 3 { w("➕", &body) } else { w("➕ Add pattern", &body) } + pad + gap + 10.0;
+                    if has_log {
+                        t += if lvl >= 2 { w("⛃", &body) } else { w("⛃ Matches only", &body) } + pad + gap;
+                        t += 2.0 * (w("▼", &body) + pad + gap);
+                        if let Some(h) = &hits_text {
+                            t += w(h.text(), &body) + gap;
+                        }
+                        t += search_w + gap;
+                    }
+                    t + 6.0
+                };
+                let avail = ui.available_width();
+                let mut lvl = 0u8;
+                while lvl < 5 && need(lvl, 170.0) > avail {
+                    lvl += 1;
+                }
+                // the search field takes what is left, between 120 and 260 px
+                let search_w = (260.0 + avail - need(lvl, 260.0)).clamp(120.0, 260.0);
+                let file_in_title = lvl >= 1 && file.is_some();
+
                 ui.horizontal(|ui| {
                     self.main_menu(ui, ctx);
                     ui.add_space(4.0);
                     if let Some(t) = &self.logo {
                         ui.add(egui::Image::new((t.id(), egui::vec2(28.0, 28.0))));
                     }
-                    let r = ui.add(egui::Label::new(RichText::new("Philips Log Viewer").strong().size(15.0)).sense(Sense::click()));
+                    let name = if lvl >= 5 { "PLV" } else { "Philips Log Viewer" };
+                    let r = ui.add(egui::Label::new(RichText::new(name).strong().size(15.0)).sense(Sense::click()));
                     let v = ui.add(egui::Label::new(RichText::new(format!("v{}", crate::version::VERSION)).small().color(pal.text_weak)).sense(Sense::click()));
-                    if r.on_hover_text("About · What's new").clicked() || v.on_hover_text("About · What's new").clicked() {
+                    if r.on_hover_text("Philips Log Viewer · About · What's new").clicked() || v.on_hover_text("About · What's new").clicked() {
                         self.show_about = !self.show_about;
                     }
                     ui.add_space(8.0);
-                    if let Some(log) = &self.log {
-                        ui.separator();
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 0.0;
-                            if log.entry.is_some() {
-                                let zipname = log.path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-                                ui.label(RichText::new(format!("{zipname}  ›  {}", log.file_name)).strong());
-                            } else {
-                                ui.label(RichText::new(&log.file_name).strong());
-                            }
-                            let i = &log.info;
-                            let product = format!("{} {}", i.family, if i.model != i.family { i.model.as_str() } else { "" }).trim().to_owned();
-                            let mut parts: Vec<String> = vec![];
-                            if !product.is_empty() {
-                                parts.push(product);
-                            }
-                            if !i.version.is_empty() {
-                                parts.push(format!("v{}", i.version));
-                            }
-                            if !i.serial.is_empty() {
-                                parts.push(format!("SN {}", i.serial));
-                            }
-                            if !i.modality.is_empty() && !i.family.contains(&i.modality) {
-                                parts.push(i.modality.clone());
-                            }
-                            let mut sub = parts.join(" · ");
-                            let place: Vec<&str> = [i.hospital.as_str(), i.room.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
-                            if !place.is_empty() {
-                                if !sub.is_empty() {
-                                    sub.push_str(" · ");
-                                }
-                                sub.push_str(&place.join(", "));
-                            }
-                            ui.label(RichText::new(sub).small().color(pal.text_weak));
-                        });
+                    if !file_in_title {
+                        if let Some((a, b)) = &file {
+                            ui.separator();
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 0.0;
+                                ui.label(RichText::new(a).strong());
+                                ui.label(RichText::new(b).small().color(pal.text_weak));
+                            });
+                        }
                     }
                     let mut back = false;
-                    if let Some(log) = &self.log {
-                        if log.entry.is_some() && ui.button("↩ Main log").on_hover_text("Back to the system event log of this ZIP").clicked() {
-                            back = true;
-                        }
+                    if entry && ui.button("↩ Main log").on_hover_text("Back to the system event log of this ZIP").clicked() {
+                        back = true;
                     }
                     if back {
                         self.back_to_main(ctx);
@@ -1212,33 +1302,37 @@ impl App {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         self.update_badge(ui);
                         // patterns button: changes color when something is recognized
-                        let occ = self.total_occurrences();
-                        let recognized = self.results.len();
+                        let label = if lvl >= 4 { "🎯".to_owned() } else { patterns_full.clone() };
                         let btn = if occ > 0 {
-                            egui::Button::new(
-                                RichText::new(format!("🎯  Patterns  ·  {} recognized ({}×)", recognized, occ)).color(Color32::BLACK).strong(),
-                            )
-                            .fill(pal.pattern)
-                            .stroke(Stroke::new(1.0_f32, pal.pattern))
+                            egui::Button::new(RichText::new(label).color(Color32::BLACK).strong()).fill(pal.pattern).stroke(Stroke::new(1.0_f32, pal.pattern))
                         } else {
-                            egui::Button::new(format!("🎯  Patterns ({})", self.patterns.len()))
+                            egui::Button::new(label)
                         };
-                        let r = ui.add(btn).on_hover_text("Pattern library and patterns recognized in this log");
+                        let tip = if occ > 0 {
+                            format!("Patterns: {recognized} recognized ({occ}×) – library and patterns recognized in this log")
+                        } else {
+                            format!("Patterns ({}) – library and patterns recognized in this log", self.patterns.len())
+                        };
+                        let r = ui.add(btn).on_hover_text(tip);
                         if r.clicked() {
                             self.show_patterns = !self.show_patterns;
                             self.patterns_tab = if occ > 0 { 0 } else { 1 };
                         }
                         let ns = self.selected.len();
-                        let b = ui.add_enabled(ns > 0 && self.log.is_some(), egui::Button::new("➕ Add pattern"));
-                        if b.on_hover_text("Select rows (Ctrl/Shift + click) and save them as a pattern (Ctrl+P)").clicked() {
+                        let b = ui.add_enabled(ns > 0 && has_log, egui::Button::new(if lvl >= 3 { "➕" } else { "➕ Add pattern" }));
+                        if b.on_hover_text("Add pattern: select rows (Ctrl/Shift + click) and save them as a pattern (Ctrl+P)").clicked() {
                             self.new_pattern_from_selection(ctx);
                         }
                         ui.add_space(10.0);
 
                         // search
-                        if self.log.is_some() {
+                        if has_log {
                             let mut only = self.search_only;
-                            if ui.toggle_value(&mut only, "⛃ Matches only").on_hover_text("Show only rows containing the search text").changed() {
+                            if ui
+                                .toggle_value(&mut only, if lvl >= 2 { "⛃" } else { "⛃ Matches only" })
+                                .on_hover_text("Matches only: show only rows containing the search text")
+                                .changed()
+                            {
                                 self.search_only = only;
                                 self.dirty = true;
                             }
@@ -1248,20 +1342,14 @@ impl App {
                             if ui.small_button("▲").on_hover_text("Previous match (Shift+F3)").clicked() {
                                 self.next_hit(false);
                             }
-                            if !self.search.trim().is_empty() {
-                                let txt = if self.search_hits.is_empty() {
-                                    RichText::new("0 matches").color(pal.sev_err)
-                                } else {
-                                    let cur = self.focus_view_row().and_then(|c| self.search_hits.binary_search(&(c as u32)).ok()).map(|i| format!("{}/", i + 1)).unwrap_or_default();
-                                    RichText::new(format!("{}{}", cur, fmt_num(self.search_hits.len()))).color(pal.text_weak)
-                                };
-                                ui.label(txt);
+                            if let Some(h) = hits_text.clone() {
+                                ui.label(h);
                             }
                             let r = ui.add(
                                 egui::TextEdit::singleline(&mut self.search)
                                     .id(Id::new("search_box"))
                                     .hint_text("🔍  Search… (Ctrl+F)")
-                                    .desired_width(260.0),
+                                    .desired_width(search_w),
                             );
                             if r.changed() {
                                 self.dirty = true;
@@ -1277,6 +1365,7 @@ impl App {
                         }
                     });
                 });
+                self.set_window_title(ctx, file_in_title);
             });
     }
 
@@ -1290,22 +1379,83 @@ impl App {
         egui::TopBottomPanel::top("filters")
             .frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin { left: 10, right: 10, top: 8, bottom: 4 }))
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    for s in [Severity::Info, Severity::Warning, Severity::Error, Severity::Fatal, Severity::Other] {
-                        let c = counts[s as usize];
-                        if s == Severity::Other && c == 0 {
-                            continue;
+                // ---- shortened one by one, in this order: 1 "showing" → numbers only, 2 "Clear filters" → ×,
+                // 3 "Bookmarked" → flag + count, 4 "List & notes" → icon, 5 categories → one letter,
+                // 6 time range → shorter, then (only when even that does not fit) 7 short counts (53k), 8 no row counter
+                let gap = ui.spacing().item_spacing.x;
+                let pad = ui.spacing().button_padding.x * 2.0;
+                let body = egui::TextStyle::Body.resolve(ui.style());
+                let w = |t: &str| ui.fonts(|fo| fo.layout_no_wrap(t.to_owned(), body.clone(), Color32::BLACK).size().x);
+                let sevs: Vec<Severity> = [Severity::Info, Severity::Warning, Severity::Error, Severity::Fatal, Severity::Other]
+                    .into_iter()
+                    .filter(|s| !(*s == Severity::Other && counts[*s as usize] == 0))
+                    .collect();
+                let short_num = |n: usize| if n >= 10_000 { format!("{}k", n / 1000) } else { fmt_num(n) };
+                let sev_text = |s: Severity, lvl: u8| {
+                    let name = if lvl >= 5 { &s.label()[..1] } else { s.label() };
+                    let n = counts[s as usize];
+                    format!("●  {}  {}", name, if lvl >= 7 { short_num(n) } else { fmt_num(n) })
+                };
+                let nb = self.bookmarks.len();
+                let time_range = self.time_range;
+                let view_len = self.view.len();
+                let range_text = move |short: bool| {
+                    time_range.map(|(a, b)| {
+                        if short {
+                            let (sa, sb) = (fmt_ts_short(a), fmt_ts_short(b));
+                            // same day: times only
+                            let same_day = sa.split(' ').take(2).eq(sb.split(' ').take(2));
+                            if same_day {
+                                format!("⏱ {} → {} ×", sa.rsplit(' ').next().unwrap_or(""), sb.rsplit(' ').next().unwrap_or(""))
+                            } else {
+                                format!("⏱ {} → {} ×", sa, sb)
+                            }
+                        } else {
+                            format!("⏱ {} → {}   ×", fmt_ts_short(a), fmt_ts_short(b))
                         }
+                    })
+                };
+                let showing = move |short: bool| {
+                    if short {
+                        format!("{} / {}", fmt_num(view_len), fmt_num(total))
+                    } else {
+                        format!("showing {} / {}", fmt_num(view_len), fmt_num(total))
+                    }
+                };
+                let need = |lvl: u8| -> f32 {
+                    let mut t = 0.0;
+                    for s in &sevs {
+                        t += w(&sev_text(*s, lvl)) + pad + gap;
+                    }
+                    t += 6.0 + 2.0 * (w("⏮") + pad + gap) + 12.0;
+                    t += w(&if lvl >= 3 { format!("⚑ {nb}") } else { format!("⚑ Bookmarked ({nb})") }) + pad + gap;
+                    t += w(if lvl >= 4 { "📋" } else { "📋 List & notes" }) + pad + gap;
+                    if let Some(r) = range_text(lvl >= 6) {
+                        t += w(&r) + pad + gap;
+                    }
+                    if any_filter {
+                        t += w(if lvl >= 2 { "×" } else { "× Clear filters" }) + pad + gap;
+                    }
+                    t + if lvl >= 8 { 0.0 } else { w(&showing(lvl >= 1)) + gap } + 4.0
+                };
+                let avail = ui.available_width();
+                let mut lvl = 0u8;
+                while lvl < 8 && need(lvl) > avail {
+                    lvl += 1;
+                }
+                ui.horizontal(|ui| {
+                    for s in sevs.iter().copied() {
+                        let c = counts[s as usize];
                         let on = self.sev_on[s as usize];
                         let col = pal.sev_color(s);
-                        let text = RichText::new(format!("●  {}  {}", s.label(), fmt_num(c))).color(if on { pal.text } else { pal.text_weak });
+                        let text = RichText::new(sev_text(s, lvl)).color(if on { pal.text } else { pal.text_weak });
                         let fill = if on {
                             Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 60)
                         } else {
                             Color32::TRANSPARENT
                         };
                         let b = egui::Button::new(text).fill(fill).stroke(Stroke::new(1.0_f32, if on { col } else { pal.border })).corner_radius(12.0);
-                        let r = ui.add(b).on_hover_text("Click = show/hide  ·  right-click = only this category");
+                        let r = ui.add(b).on_hover_text(format!("{} {} · click = show/hide · right-click = only this category", s.label(), fmt_num(c)));
                         if r.clicked() {
                             self.sev_on[s as usize] = !on;
                             self.dirty = true;
@@ -1324,26 +1474,29 @@ impl App {
                     }
                     ui.separator();
                     let mut bo = self.bookmarks_only;
-                    if ui.toggle_value(&mut bo, format!("⚑ Bookmarked ({})", self.bookmarks.len())).on_hover_text("Ctrl+B bookmark · F2 next").changed() {
+                    let bt = if lvl >= 3 { format!("⚑ {nb}") } else { format!("⚑ Bookmarked ({nb})") };
+                    if ui.toggle_value(&mut bo, bt).on_hover_text("Bookmarked rows only · Ctrl+B bookmark · F2 next").changed() {
                         self.bookmarks_only = bo;
                         self.dirty = true;
                     }
-                    if ui.button("📋 List & notes").on_hover_text("Bookmarks with comments and notes for this log").clicked() {
+                    if ui.button(if lvl >= 4 { "📋" } else { "📋 List & notes" }).on_hover_text("List & notes: bookmarks with comments and notes for this log").clicked() {
                         self.show_bookmarks = !self.show_bookmarks;
                     }
-                    if let Some((a, b)) = self.time_range {
-                        let t = format!("⏱ {} → {}   ×", fmt_ts_short(a), fmt_ts_short(b));
-                        if ui.add(egui::Button::new(RichText::new(t).color(pal.accent)).stroke(Stroke::new(1.0_f32, pal.accent))).on_hover_text("Remove time range").clicked() {
+                    if let Some(t) = range_text(lvl >= 6) {
+                        let tip = self.time_range.map(|(a, b)| format!("Time range {} → {} · click = remove", fmt_ts_short(a), fmt_ts_short(b))).unwrap_or_default();
+                        if ui.add(egui::Button::new(RichText::new(t).color(pal.accent)).stroke(Stroke::new(1.0_f32, pal.accent))).on_hover_text(tip).clicked() {
                             self.time_range = None;
                             self.dirty = true;
                         }
                     }
-                    if any_filter && ui.button("× Clear filters").clicked() {
+                    if any_filter && ui.button(if lvl >= 2 { "×" } else { "× Clear filters" }).on_hover_text("Clear all filters").clicked() {
                         self.clear_filters();
                     }
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(RichText::new(format!("showing {} / {}", fmt_num(self.view.len()), fmt_num(total))).color(pal.text_weak));
-                    });
+                    if lvl < 8 {
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(RichText::new(showing(lvl >= 1)).color(pal.text_weak)).on_hover_text("rows shown / rows in the log");
+                        });
+                    }
                 });
             });
         if let Some(fwd) = nav {
