@@ -1,5 +1,10 @@
 # Changelog – Philips Log Viewer
 
+## 1.10.2 – 2026-12-07
+
+- Timeline: the frame of the visible rows is shown only when the table is sorted by time or index; with any other sorting it is hidden and the timeline says “Table sorted by …, not by time or index”
+- A newly loaded log is sorted by index (a log opened before keeps its saved sorting)
+
 ## 1.10.1 – 2026-11-17
 
 - A double-click on a row no longer sets or removes a bookmark (it only selects the row); bookmarks: Ctrl+B, right-click → Bookmark, or the button in the details panel

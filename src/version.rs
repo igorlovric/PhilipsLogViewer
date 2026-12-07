@@ -12,6 +12,14 @@ pub struct Release {
 /// Newest first. Add an entry here (and bump the version in Cargo.toml) for every release.
 pub const CHANGELOG: &[Release] = &[
     Release {
+        version: "1.10.2",
+        date: "2026-12-07",
+        changes: &[
+            "Timeline: the frame of the visible rows is shown only when the table is sorted by time or index; with any other sorting it is hidden and the timeline says “Table sorted by …, not by time or index”",
+            "A newly loaded log is sorted by index (a log opened before keeps its saved sorting)",
+        ],
+    },
+    Release {
         version: "1.10.1",
         date: "2026-11-17",
         changes: &[

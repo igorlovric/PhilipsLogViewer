@@ -321,7 +321,7 @@ impl App {
             log: None,
             loading: None,
             error: None,
-            sort_col: Col::Time,
+            sort_col: Col::Index,
             sort_asc: true,
             sorted: vec![],
             view: vec![],
@@ -641,7 +641,8 @@ impl App {
         self.text_filters.clear();
         self.time_range = None;
         self.sev_on = [true; 5];
-        self.sort_col = Col::Time;
+        // a newly loaded log starts sorted by index (a log opened before gets its saved sorting back)
+        self.sort_col = Col::Index;
         self.sort_asc = true;
         self.search.clear();
         self.search_only = false;
@@ -1297,6 +1298,8 @@ impl App {
                     }
                     (lo <= hi).then_some((lo, hi))
                 });
+                // time and index give the same order; any other sort scatters the visible rows in time
+                let sorted_by = (!matches!(self.sort_col, Col::Time | Col::Index)).then(|| if self.sort_col == Col::Bookmark { "Bookmark" } else { self.sort_col.title() });
                 action = self.timeline.ui(
                     ui,
                     TimelineInput {
@@ -1304,6 +1307,7 @@ impl App {
                         view: &self.view,
                         view_gen: self.view_gen,
                         visible,
+                        sorted_by,
                         focus_ts: self.focus.map(|f| log.events[f as usize].ts),
                         range: self.time_range,
                         pattern_marks: &self.pattern_spans,
